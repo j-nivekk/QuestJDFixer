@@ -3,19 +3,21 @@
 #include "GlobalNamespace/BeatmapDataTransformHelper.hpp"
 #include "GlobalNamespace/BeatmapObjectSpawnControllerHelpers.hpp"
 #include "GlobalNamespace/BeatmapObjectSpawnMovementData.hpp"
-#include "GlobalNamespace/EnvironmentEffectsFilterPreset.hpp"
+#include "GlobalNamespace/EnvironmentInfoSO.hpp"
 #include "GlobalNamespace/GameplayCoreSceneSetupData.hpp"
 #include "GlobalNamespace/GameplayModifiers.hpp"
 #include "GlobalNamespace/GameplayModifiersPanelController.hpp"
 #include "GlobalNamespace/LevelParamsPanel.hpp"
-#include "GlobalNamespace/LevelScenesTransitionSetupDataSO.hpp"
+#include "GlobalNamespace/LevelScenesTransitionSetupData.hpp"
 #include "GlobalNamespace/PlayerData.hpp"
 #include "GlobalNamespace/PlayerDataModel.hpp"
+#include "GlobalNamespace/PlayerSpecificSettings.hpp"
 #include "GlobalNamespace/PracticeSettings.hpp"
 #include "GlobalNamespace/StandardLevelDetailView.hpp"
 #include "GlobalNamespace/VariableMovementDataProvider.hpp"
+#include "System/Threading/Tasks/Task_1.hpp"
 #include "UnityEngine/Vector3.hpp"
-#include "beatsaber-hook/shared/utils/hooking.hpp"
+#include "beatsaber-hook/shared/hooking.hpp"
 #include "bsml/shared/BSML.hpp"
 #include "custom-types/shared/register.hpp"
 #include "utils.hpp"
@@ -112,8 +114,8 @@ MAKE_HOOK_MATCH(
     void,
     PlayerSpecificSettings* playerSpecificSettings,
     float defaultNoteJumpStartBeatOffset,
-    ByRef<BeatmapObjectSpawnMovementData::NoteJumpValueType> noteJumpValueType,
-    ByRef<float> noteJumpValue
+    by_ref<BeatmapObjectSpawnMovementData::NoteJumpValueType> noteJumpValueType,
+    by_ref<float> noteJumpValue
 ) {
     BeatmapObjectSpawnControllerHelpers_GetNoteJumpValues(playerSpecificSettings, defaultNoteJumpStartBeatOffset, noteJumpValueType, noteJumpValue);
 
@@ -137,10 +139,10 @@ MAKE_HOOK_MATCH(LevelParamsPanel_set_notesPerSecond, &LevelParamsPanel::set_note
 }
 
 MAKE_HOOK_MATCH(
-    LevelScenesTransitionSetupDataSO_BeforeScenesWillBeActivatedAsync,
-    &LevelScenesTransitionSetupDataSO::BeforeScenesWillBeActivatedAsync,
+    LevelScenesTransitionSetupData_BeforeScenesWillBeActivatedAsync,
+    &LevelScenesTransitionSetupData::BeforeScenesWillBeActivatedAsync,
     System::Threading::Tasks::Task*,
-    LevelScenesTransitionSetupDataSO* self
+    LevelScenesTransitionSetupData* self
 ) {
     JDFixer::UpdateLevel(self->gameplayCoreSceneSetupData->beatmapKey, modifierSpeed);
 
@@ -148,25 +150,28 @@ MAKE_HOOK_MATCH(
     inPractice = practiceSettings != nullptr;
     practiceSpeed = inPractice ? practiceSettings->songSpeedMul : 1;
 
-    return LevelScenesTransitionSetupDataSO_BeforeScenesWillBeActivatedAsync(self);
+    return LevelScenesTransitionSetupData_BeforeScenesWillBeActivatedAsync(self);
 }
 
+// 1.45 creates the transformed data on a worker thread through the async variant, so hook the async entry point
+// (which is called from the main thread) to keep the menu UI updates off other threads
 MAKE_HOOK_MATCH(
-    BeatmapDataTransformHelper_CreateTransformedBeatmapData,
-    &BeatmapDataTransformHelper::CreateTransformedBeatmapData,
-    IReadonlyBeatmapData*,
+    BeatmapDataTransformHelper_CreateTransformedBeatmapDataAsync,
+    &BeatmapDataTransformHelper::CreateTransformedBeatmapDataAsync,
+    System::Threading::Tasks::Task_1<IReadonlyBeatmapData*>*,
     IReadonlyBeatmapData* beatmapData,
+    BeatmapKey beatmapKey,
     BeatmapLevel* beatmapLevel,
     GameplayModifiers* gameplayModifiers,
-    bool leftHanded,
-    EnvironmentEffectsFilterPreset environmentEffectsFilterPreset,
-    EnvironmentIntensityReductionOptions* environmentIntensityReductionOptions,
-    ByRef<::BeatSaber::Settings::Settings> settings
+    PlayerSpecificSettings* playerSpecificSettings,
+    EnvironmentInfoSO* originalEnvironmentInfo,
+    bool screenDisplacementEffects
 ) {
-    JDFixer::UpdateNotesPerSecond(JDFixer::GetNPS(beatmapLevel, beatmapData));
+    if (beatmapData && beatmapLevel)
+        JDFixer::UpdateNotesPerSecond(JDFixer::GetNPS(beatmapLevel, beatmapData));
 
-    return BeatmapDataTransformHelper_CreateTransformedBeatmapData(
-        beatmapData, beatmapLevel, gameplayModifiers, leftHanded, environmentEffectsFilterPreset, environmentIntensityReductionOptions, settings
+    return BeatmapDataTransformHelper_CreateTransformedBeatmapDataAsync(
+        beatmapData, beatmapKey, beatmapLevel, gameplayModifiers, playerSpecificSettings, originalEnvironmentInfo, screenDisplacementEffects
     );
 }
 
@@ -208,7 +213,7 @@ extern "C" void setup(CModInfo* info) {
 
 extern "C" void load() {
     logger.info("Installing mod...");
-    il2cpp_functions::Init();
+    i2c::functions::initialize();
 
     JDFixer::UpdateScoreSubmission(getModConfig().UseNJS.GetValue());
 
@@ -220,8 +225,8 @@ extern "C" void load() {
     INSTALL_HOOK(logger, BeatmapObjectSpawnControllerHelpers_GetNoteJumpValues);
     INSTALL_HOOK(logger, StandardLevelDetailView_RefreshContent);
     INSTALL_HOOK(logger, LevelParamsPanel_set_notesPerSecond);
-    INSTALL_HOOK(logger, LevelScenesTransitionSetupDataSO_BeforeScenesWillBeActivatedAsync);
-    INSTALL_HOOK(logger, BeatmapDataTransformHelper_CreateTransformedBeatmapData);
+    INSTALL_HOOK(logger, LevelScenesTransitionSetupData_BeforeScenesWillBeActivatedAsync);
+    INSTALL_HOOK(logger, BeatmapDataTransformHelper_CreateTransformedBeatmapDataAsync);
     INSTALL_HOOK(logger, PlayerDataModel_Inject);
     INSTALL_HOOK(logger, GameplayModifiersPanelController_RefreshTotalMultiplierAndRankUI);
     logger.info("Installed all hooks!");

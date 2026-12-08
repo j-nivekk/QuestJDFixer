@@ -5,6 +5,7 @@
 #include "config.hpp"
 
 namespace JDFixer {
+    std::string GetCharacteristicName(GlobalNamespace::BeatmapKey beatmap);
     float GetDefaultHalfJumpDuration(float njs, float beatDuration, float startBeatOffset);
     float GetNJSModifier(float speedModifier);
 

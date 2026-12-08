@@ -13,8 +13,8 @@
 #include "bsml/shared/BSML.hpp"
 #include "main.hpp"
 #include "metacore/shared/delegates.hpp"
-#include "metacore/shared/songs.hpp"
-#include "metacore/shared/ui.hpp"
+#include "metacore-bs/shared/songs.hpp"
+#include "metacore-bs/shared/ui.hpp"
 #include "utils.hpp"
 
 static GlobalNamespace::BeatmapKey currentBeatmap = {};
@@ -90,7 +90,7 @@ CreateSmallButton(BSML::Lite::TransformWrapper parent, std::string text, auto ca
 template <class CV>
 static inline BSML::DropdownListSetting* CreateNonSettingDropdownEnum(
     BSML::Lite::TransformWrapper parent,
-    ConfigUtils::ConfigValue<CV>& configValue,
+    CV& configValue,
     int currentValue,
     std::vector<std::string_view>& dropdownStrings,
     auto intCallback
@@ -110,7 +110,7 @@ static inline void ReparentDropdown(BSML::DropdownListSetting* dropdown, BSML::L
 
 template <class CV>
 static inline BSML::ToggleSetting*
-CreateNonSettingToggle(BSML::Lite::TransformWrapper parent, ConfigUtils::ConfigValue<CV>& configValue, bool currentValue, auto callback) {
+CreateNonSettingToggle(BSML::Lite::TransformWrapper parent, CV& configValue, bool currentValue, auto callback) {
     BSML::ToggleSetting* object = BSML::Lite::CreateToggle(parent, configValue.GetName(), currentValue, callback);
     if (!configValue.GetHoverHint().empty())
         BSML::Lite::AddHoverHint(object, configValue.GetHoverHint());
@@ -119,7 +119,7 @@ CreateNonSettingToggle(BSML::Lite::TransformWrapper parent, ConfigUtils::ConfigV
 }
 
 static inline BSML::ToggleSetting*
-AddConfigValueToggle(BSML::Lite::TransformWrapper parent, ConfigUtils::ConfigValue<bool>& configValue, auto callback) {
+AddConfigValueToggle(BSML::Lite::TransformWrapper parent, ConfigUtils::ValueOf<bool> auto& configValue, auto callback) {
     auto object = CreateNonSettingToggle(parent, configValue, configValue.GetValue(), [&configValue, callback](bool value) {
         configValue.SetValue(value);
         callback(value);
@@ -263,8 +263,8 @@ static void UpdatePresetControl() {
         str = "Default";
     presetIncrement->text->text = str;
     auto buttons = presetIncrement->text->transform->parent->GetComponentsInChildren<UnityEngine::UI::Button*>();
-    buttons->First()->interactable = presetIncrement->currentValue > presetIncrement->minValue;
-    buttons->Last()->interactable = presetIncrement->currentValue < presetIncrement->maxValue;
+    buttons.front()->interactable = presetIncrement->currentValue > presetIncrement->minValue;
+    buttons.back()->interactable = presetIncrement->currentValue < presetIncrement->maxValue;
 }
 
 static void UpdatePresetUI() {
@@ -805,7 +805,7 @@ void JDFixer::GameplaySettings(UnityEngine::GameObject* gameObject, bool firstAc
 
 void JDFixer::UpdateLevel(GlobalNamespace::BeatmapKey beatmap, float speed) {
     if (beatmap.IsValid())
-        logger.info("Updating for level {} {} {}", beatmap.levelId, (int) beatmap.difficulty, beatmap.beatmapCharacteristic->serializedName);
+        logger.info("Updating for level {} {} {}", beatmap.levelId, (int) beatmap.difficulty, GetCharacteristicName(beatmap));
     if (!currentBeatmap.IsValid())
         lastSpeed = speed;
     if (currentBeatmap.Equals(beatmap))

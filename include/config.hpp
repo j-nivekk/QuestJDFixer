@@ -1,6 +1,10 @@
 #pragma once
 
 #include "GlobalNamespace/BeatmapKey.hpp"
+#include <map>
+#include <optional>
+#include <variant>
+
 #include "config-utils/shared/config-utils.hpp"
 
 namespace JDFixer {
@@ -11,34 +15,63 @@ namespace JDFixer {
         bool which = 1;
     };
 
-    DECLARE_JSON_STRUCT(Condition) {
-        VALUE(int, AndOr);
+    struct Condition {
+        int AndOr = 0;
         // 0: nps, 1: njs, 2: bpm
-        VALUE(int, Type);
+        int Type = 0;
         // 0: under, 1: over
-        VALUE(int, Comparison);
-        VALUE(float, Value);
+        int Comparison = 0;
+        float Value = 0;
+        bool operator==(Condition const&) const = default;
     };
 
-    DECLARE_JSON_STRUCT(LevelPreset) {
-        VALUE(float, MainValue);
-        VALUE(bool, UseDuration);
-        VALUE(bool, OverrideNJS);
-        VALUE(float, NJS);
-        VALUE_DEFAULT(bool, Active, true);
+    struct LevelPreset {
+        float MainValue = 0;
+        bool UseDuration = false;
+        bool OverrideNJS = false;
+        float NJS = 0;
+        bool Active = true;
+        bool operator==(LevelPreset const&) const = default;
     };
 
-    DECLARE_JSON_STRUCT(ConditionPreset) {
-        VALUE_DEFAULT(float, Duration, 0.5);
-        VALUE_DEFAULT(float, Distance, 10);
-        VALUE_DEFAULT(bool, UseDuration, true);
-        VECTOR_DEFAULT(Condition, Conditions, {{}});
-        VALUE(bool, SetToDefaults);
-        VALUE(bool, DistanceBounds);
-        VALUE(float, DistanceMin);
-        VALUE(float, DistanceMax);
-        VALUE(bool, OverrideNJS);
-        VALUE_DEFAULT(float, NJS, 18);
+    struct ConditionPreset {
+        float Duration = 0.5;
+        float Distance = 10;
+        bool UseDuration = true;
+        std::vector<Condition> Conditions = {Condition{}};
+        bool SetToDefaults = false;
+        bool DistanceBounds = false;
+        float DistanceMin = 0;
+        float DistanceMax = 0;
+        bool OverrideNJS = false;
+        float NJS = 18;
+        bool operator==(ConditionPreset const&) const = default;
+    };
+
+    template <class T>
+    using StringKeyedMap = std::map<std::string, T>;
+
+    // a level preset saved either for the whole level (old format) or per characteristic + difficulty
+    struct LevelPresetOptions {
+        // the map is listed first so that json parsing tries it first, since a LevelPreset parse would accept any object with missing fields
+        using Variant = std::variant<StringKeyedMap<LevelPreset>, LevelPreset>;
+        Variant value = StringKeyedMap<LevelPreset>{};
+
+        LevelPresetOptions() = default;
+        LevelPresetOptions(StringKeyedMap<LevelPreset> const& v) : value(v) {}
+        LevelPresetOptions(LevelPreset const& v) : value(v) {}
+
+        template <class T>
+        std::optional<T> GetValue() const {
+            if (auto ptr = std::get_if<T>(&value))
+                return *ptr;
+            return std::nullopt;
+        }
+        template <class T>
+        void SetValue(T const& v) {
+            value = v;
+        }
+        bool operator==(LevelPresetOptions const&) const = default;
     };
 
     // gameplay menu config
@@ -76,6 +109,18 @@ DECLARE_CONFIG(ModConfig) {
     // level id to characteristic ser. name + difficulty, ex. "Standard2" to preset
     // since I forgot to specify difficulty and characteristic originally, no char/diff applies to all
     // it's converted when loaded though to avoid conflicts
-    using LevelPresetOptions = TypeOptions<JDFixer::LevelPreset, StringKeyedMap<JDFixer::LevelPreset>>;
-    CONFIG_VALUE(Levels, StringKeyedMap<LevelPresetOptions>, "Level Presets", {});
+    CONFIG_VALUE(Levels, JDFixer::StringKeyedMap<JDFixer::LevelPresetOptions>, "Level Presets", {});
 };
+
+namespace rfl {
+    template <>
+    struct Reflector<JDFixer::LevelPresetOptions> {
+        using ReflType = JDFixer::LevelPresetOptions::Variant;
+        static JDFixer::LevelPresetOptions to(ReflType const& value) noexcept {
+            JDFixer::LevelPresetOptions ret;
+            ret.value = value;
+            return ret;
+        }
+        static ReflType from(JDFixer::LevelPresetOptions const& value) { return value.value; }
+    };
+}

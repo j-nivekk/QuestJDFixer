@@ -1,14 +1,22 @@
 #include "utils.hpp"
 
 #include "GlobalNamespace/BeatmapBasicData.hpp"
-#include "GlobalNamespace/BeatmapCharacteristicSO.hpp"
+#include "GlobalNamespace/BeatmapCharacteristicExtensions.hpp"
 #include "GlobalNamespace/BeatmapLevel.hpp"
+#include "System/Collections/Generic/IEnumerable_1.hpp"
+#include "System/Collections/Generic/IEnumerator_1.hpp"
+#include "System/Collections/IEnumerator.hpp"
 #include "conditional-dependencies/shared/main.hpp"
 #include "main.hpp"
-#include "metacore/shared/game.hpp"
-#include "metacore/shared/songs.hpp"
+#include "metacore-bs/shared/game.hpp"
+#include "metacore-bs/shared/songs.hpp"
 
 using namespace GlobalNamespace;
+
+std::string JDFixer::GetCharacteristicName(GlobalNamespace::BeatmapKey beatmap) {
+    // the characteristic is an enum in 1.45, but presets are keyed by the serialized name ("Standard", "OneSaber", ...)
+    return BeatmapCharacteristicExtensions::SerializedName(beatmap.characteristic);
+}
 
 static float BoundDistance(float halfJumpDistance, float min, float max) {
     if (halfJumpDistance < min)
@@ -63,11 +71,17 @@ float JDFixer::GetNJSModifier(float speedModifier) {
 static std::vector<std::pair<std::string, int>> GetAllBeatmaps(GlobalNamespace::BeatmapKey beatmap) {
     std::vector<std::pair<std::string, int>> ret;
 
-    auto keys = MetaCore::Songs::FindLevel(beatmap)->GetBeatmapKeys();
+    auto level = MetaCore::Songs::FindLevel(beatmap);
+    if (!level)
+        return ret;
 
-    for (auto& beatmap : ArrayW<BeatmapKey>(keys)) {
-        std::string name = beatmap.beatmapCharacteristic->serializedName;
-        int diff = (int) beatmap.difficulty;
+    // GetBeatmapKeys is a lazy linq sequence, so walk it through the enumerator instead of treating it as an array
+    auto enumerator = level->GetBeatmapKeys()->GetEnumerator();
+    auto baseEnumerator = static_cast<System::Collections::IEnumerator*>(*enumerator);
+    while (baseEnumerator->MoveNext()) {
+        auto key = enumerator->get_Current();
+        std::string name = JDFixer::GetCharacteristicName(key);
+        int diff = (int) key.difficulty;
         ret.emplace_back(name, diff);
     }
 
@@ -85,7 +99,7 @@ static void MigrateLevelPresets(GlobalNamespace::BeatmapKey beatmap) {
     if (auto value = iter->second.GetValue<JDFixer::LevelPreset>()) {
         logger.debug("Duplicating unspecified level preset to all difficulties");
 
-        StringKeyedMap<JDFixer::LevelPreset> newValue;
+        JDFixer::StringKeyedMap<JDFixer::LevelPreset> newValue;
         auto allEntries = GetAllBeatmaps(beatmap);
         for (auto& [charName, diff] : allEntries)
             newValue[charName + std::to_string(diff)] = *value;
@@ -105,7 +119,7 @@ std::optional<std::pair<JDFixer::Indicator, JDFixer::LevelPreset>> JDFixer::GetL
         return std::nullopt;
 
     // search: characteristic ser. name + difficulty "Standard2" to preset
-    std::string charDiff = beatmap.beatmapCharacteristic->serializedName;
+    std::string charDiff = JDFixer::GetCharacteristicName(beatmap);
     charDiff += std::to_string((int) beatmap.difficulty);
 
     // guaranteed to be a map after migrate
@@ -125,11 +139,11 @@ static void SetLevelPresetInternal(std::string levelID, std::string mapID, JDFix
     auto map = getModConfig().Levels.GetValue();
     auto iter = map.find(levelID);
     if (iter != map.end()) {
-        auto charDiffs = *iter->second.GetValue<StringKeyedMap<JDFixer::LevelPreset>>();
+        auto charDiffs = *iter->second.GetValue<JDFixer::StringKeyedMap<JDFixer::LevelPreset>>();
         charDiffs[mapID] = value;
         iter->second.SetValue(charDiffs);
     } else
-        map[levelID] = StringKeyedMap<JDFixer::LevelPreset>({{mapID, value}});
+        map[levelID] = JDFixer::StringKeyedMap<JDFixer::LevelPreset>({{mapID, value}});
 
     getModConfig().Levels.SetValue(map);
 }
@@ -138,7 +152,7 @@ void JDFixer::SetLevelPreset(GlobalNamespace::BeatmapKey beatmap, LevelPreset va
     MigrateLevelPresets(beatmap);
 
     std::string id = beatmap.levelId;
-    std::string charDiff = beatmap.beatmapCharacteristic->serializedName;
+    std::string charDiff = JDFixer::GetCharacteristicName(beatmap);
     charDiff += std::to_string((int) beatmap.difficulty);
 
     SetLevelPresetInternal(id, charDiff, value);
@@ -148,7 +162,7 @@ void JDFixer::RemoveLevelPreset(GlobalNamespace::BeatmapKey beatmap) {
     MigrateLevelPresets(beatmap);
 
     std::string id = beatmap.levelId;
-    std::string charDiff = beatmap.beatmapCharacteristic->serializedName;
+    std::string charDiff = JDFixer::GetCharacteristicName(beatmap);
     charDiff += std::to_string((int) beatmap.difficulty);
 
     auto map = getModConfig().Levels.GetValue();
@@ -189,7 +203,7 @@ JDFixer::Values JDFixer::GetLevelDefaults(GlobalNamespace::BeatmapKey beatmap, f
 
     auto level = MetaCore::Songs::FindLevel(beatmap);
     float bpm = level->beatsPerMinute;
-    auto data = level->GetDifficultyBeatmapData(beatmap.beatmapCharacteristic, beatmap.difficulty);
+    auto data = level->GetDifficultyBeatmapData(beatmap);
 
     float njs = data->noteJumpMovementSpeed;
     if (njs <= 0)
